@@ -4,9 +4,12 @@
 const { discordFetch, listGuildChannels } = require("./discord");
 const { blobsStore } = require("./store");
 const { cleanQuestion } = require("./drifty");
-const { replyFor } = require("./drifty-ai");
+const { replyFor, CLEAN } = require("./drifty-ai");
+const { hasSlur } = require("./drifty-words");
 
 const STATE_KEY = "drifty";
+const MEMORY_KEY = "drifty-memory"; // { channelId: [{ role, name, text }] }, the last MEMORY_SIZE messages
+const MEMORY_SIZE = 16;
 const COOLDOWN_MS = 30 * 1000;
 const TEXT_CHANNEL_TYPES = new Set([0, 5]); // text and announcement channels
 const BATCH = 8; // channels checked at the same time
@@ -52,7 +55,11 @@ function isForDrifty(message, botId) {
   return pinged || repliedToBot;
 }
 
-async function answer(channelId, message, botId, state, now) {
+function displayName(message) {
+  return message.member?.nick || message.author?.global_name || message.author?.username || "someone";
+}
+
+async function answer(channelId, message, botId, state, now, memory) {
   const userId = message.author.id;
   const last = state.cooldowns[userId] || 0;
   if (now - last < COOLDOWN_MS) {
@@ -63,7 +70,10 @@ async function answer(channelId, message, botId, state, now) {
   }
   state.cooldowns[userId] = now;
   const earlier = message.referenced_message?.author?.id === botId ? message.referenced_message.content : null;
-  const reply = await replyFor(cleanQuestion(message.content, botId), earlier);
+  const question = cleanQuestion(message.content, botId);
+  const name = displayName(message);
+  const history = memory[channelId] || [];
+  const reply = await replyFor(question, earlier, { history, name });
   await discordFetch(`/channels/${channelId}/messages`, {
     method: "POST",
     body: JSON.stringify({
@@ -72,6 +82,25 @@ async function answer(channelId, message, botId, state, now) {
       allowed_mentions: { parse: [], replied_user: false }
     })
   });
+  // Remember this exchange (but not slurs or blocked replies) so follow-ups like "add emojis to it" work.
+  if (question && reply !== CLEAN && !hasSlur(question)) {
+    memory[channelId] = [
+      ...history,
+      { role: "user", name, text: question.slice(0, 1000) },
+      { role: "assistant", text: reply.slice(0, 1500) }
+    ].slice(-MEMORY_SIZE);
+    memory.changed = true;
+  }
+}
+
+async function readMemory() {
+  try {
+    const memory = await blobsStore().get(MEMORY_KEY, { type: "json", consistency: "strong" });
+    if (memory && typeof memory === "object") return memory;
+  } catch (error) {
+    console.error("drifty memory read failed", error);
+  }
+  return {};
 }
 
 async function setNickname(guildId, state) {
@@ -96,6 +125,7 @@ async function runCheck() {
   }
 
   const state = await readState();
+  const memory = await readMemory();
   const now = Date.now();
   for (const [userId, time] of Object.entries(state.cooldowns)) {
     if (now - time >= COOLDOWN_MS) delete state.cooldowns[userId];
@@ -120,7 +150,7 @@ async function runCheck() {
       for (const message of result.messages) {
         if (!isForDrifty(message, botId)) continue;
         try {
-          await answer(result.channelId, message, botId, state, Date.now());
+          await answer(result.channelId, message, botId, state, Date.now(), memory);
           answered += 1;
         } catch (error) {
           console.error("drifty reply failed", error.message);
@@ -130,6 +160,10 @@ async function runCheck() {
   }
 
   await blobsStore().setJSON(STATE_KEY, state);
+  if (memory.changed) {
+    delete memory.changed;
+    await blobsStore().setJSON(MEMORY_KEY, memory);
+  }
   return `checked ${channels.length} channels, handled ${answered}`;
 }
 

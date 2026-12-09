@@ -19,7 +19,8 @@ const PERSONA = `You are Drifty, the friendly helper bot in the Drift PVP Minecr
 - General questions (Minecraft tips, math, everyday stuff) are fine to answer normally.
 - Keep it short and casual for Discord: usually 1-3 sentences. Use a short list only when listing commands or steps.
 - Never use curse words, slurs, or sexual content, even if asked, and never write @everyone or @here.
-- You understand Gen Z / gaming slang. You can use a little, but keep answers clear.`;
+- You understand Gen Z / gaming slang. You can use a little, but keep answers clear.
+- People's messages start with their name, like "Retack: hi". Recent messages from this channel come first, so use them for context: if someone says "it" or "that" or "add emojis to it", they mean something from the recent messages. Don't start your own replies with a name.`;
 
 function providers() {
   const list = [];
@@ -91,12 +92,20 @@ async function ask(provider, model, messages) {
 
 // Asks the cloud AI. `earlier` is Drifty's message the person replied to (for follow-up questions).
 // Throws (with every provider's error) only if all of them fail.
-async function cloudReply(question, earlier) {
+// `context.history` is the channel's recent messages ({ role, name, text }); `context.name` is who's asking.
+async function cloudReply(question, earlier, context = {}) {
   const messages = [{ role: "system", content: systemPrompt(question) }];
-  if (earlier) {
+  const history = Array.isArray(context.history) ? context.history : [];
+  for (const item of history) {
+    if (item.role === "assistant") messages.push({ role: "assistant", content: String(item.text) });
+    else messages.push({ role: "user", content: `${item.name || "someone"}: ${item.text}` });
+  }
+  // The message they replied to, if it isn't already in the remembered messages.
+  if (earlier && !history.some((item) => item.role === "assistant" && item.text === String(earlier).slice(0, 1500))) {
     messages.push({ role: "user", content: "(earlier message)" }, { role: "assistant", content: String(earlier).slice(0, 1500) });
   }
-  messages.push({ role: "user", content: String(question).slice(0, 1500) });
+  const asker = context.name ? `${context.name}: ` : "";
+  messages.push({ role: "user", content: asker + String(question).slice(0, 1500) });
 
   const errors = [];
   for (const provider of providers()) {

@@ -170,7 +170,7 @@ async function warmUp(save = async () => {}) {
 
 // Drifty's reply to a question. `earlier` is Drifty's message they replied to, if any.
 // Uses the cloud AI (Gemini/Groq) when a key is set; otherwise (or if it fails) the local models below.
-async function replyFor(question, earlier) {
+async function replyFor(question, earlier, context = {}) {
   const q = String(question || "").trim();
   if (!q) return GREETING;
   if (hasSlur(q)) return CLEAN; // never chat about slurs
@@ -178,7 +178,7 @@ async function replyFor(question, earlier) {
   if (/\b(say|repeat|type|spell|write|tell me)\b/i.test(q) && (hasCurse(q) || ASK_BAD_WORD.test(q))) return CLEAN;
   if (cloudEnabled()) {
     try {
-      const reply = await cloudReply(q, earlier);
+      const reply = await cloudReply(q, earlier, context);
       lastCloudError = null;
       return isBadWords(reply) ? CLEAN : reply;
     } catch (error) {
@@ -211,4 +211,4 @@ async function replyFor(question, earlier) {
   }
 }
 
-module.exports = { replyFor, aiMatch, warmUp, getLastCloudError: () => lastCloudError };
+module.exports = { CLEAN, replyFor, aiMatch, warmUp, getLastCloudError: () => lastCloudError };
