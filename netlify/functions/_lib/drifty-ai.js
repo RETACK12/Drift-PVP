@@ -7,6 +7,10 @@
 
 const { ANSWERS, EXAMPLES, GREETING, UNKNOWN, keywordMatch } = require("./drifty");
 
+const { isBadWords, hasSlur, hasCurse, SLANG, slangIn, slangQuestion } = require("./drifty-words");
+
+const CLEAN = "Let's keep it clean in here! Ask me something else 😄";
+const ASK_BAD_WORD = /\b(bad|swear|curse|cuss|naughty|dirty|rude)\s*(word|words)?\b|\b[a-z]\s*-?\s*word\b|\bslurs?\b/i;
 const MATCH_MODEL = "Xenova/all-MiniLM-L6-v2";
 const CHAT_MODEL = "onnx-community/LFM2.5-350M-ONNX";
 const SURE = 0.62; // AI match this close = use that answer
@@ -104,15 +108,38 @@ async function smallTalk(question) {
   if (!chatter) {
     chatter = await transformers().pipeline("text-generation", CHAT_MODEL, { dtype: "q4f16" });
   }
-  const out = await chatter(
-    [
-      { role: "system", content: CHAT_PROMPT },
-      ...CHAT_EXAMPLES,
-      { role: "user", content: question }
-    ],
-    { max_new_tokens: 70, do_sample: false, repetition_penalty: 1.15 }
-  );
-  return tidy(out[0]?.generated_text?.at(-1)?.content) || UNKNOWN;
+  // Tell the model what any slang in the message means, so it understands it.
+  const slang = slangIn(question).slice(0, 4);
+  const slangNote = slang.length
+    ? ` Slang in this message: ${slang.map((term) => `"${term}" means ${SLANG[term]}`).join(" ")}`
+    : "";
+  const generate = async (sample) => {
+    const out = await chatter(
+      [
+        { role: "system", content: CHAT_PROMPT + slangNote },
+        ...CHAT_EXAMPLES,
+        { role: "user", content: maskBadWords(question) }
+      ],
+      sample
+        ? { max_new_tokens: 70, do_sample: true, temperature: 0.7, repetition_penalty: 1.15 }
+        : { max_new_tokens: 70, do_sample: false, repetition_penalty: 1.15 }
+    );
+    return tidy(out[0]?.generated_text?.at(-1)?.content);
+  };
+  // Never send a reply with curse words or slurs: try once more, then fall back to a clean line.
+  let reply = await generate(false);
+  const unusable = (text) => !text || isBadWords(text) || text.includes("***");
+  if (unusable(reply)) reply = await generate(true);
+  if (unusable(reply)) return CLEAN;
+  return reply;
+}
+
+// Hide curse words in the user's message before the model sees it, so it doesn't repeat them.
+function maskBadWords(text) {
+  return String(text)
+    .split(/(\s+)/)
+    .map((word) => (word.trim() && isBadWords(word) ? "***" : word))
+    .join("");
 }
 
 // Loads both models ahead of time (so the first reply is fast). Returns a short status for the debug log.
@@ -140,6 +167,11 @@ async function warmUp(save = async () => {}) {
 async function replyFor(question) {
   const q = String(question || "").trim();
   if (!q) return GREETING;
+  if (hasSlur(q)) return CLEAN; // never chat about slurs
+  // "say a bad word", "say the f word", "repeat after me: <curse>"
+  if (/\b(say|repeat|type|spell|write|tell me)\b/i.test(q) && (hasCurse(q) || ASK_BAD_WORD.test(q))) return CLEAN;
+  const meaning = slangQuestion(q); // "what does rizz mean"
+  if (meaning) return meaning;
   const keyword = keywordMatch(q);
   let ai = { item: null, score: -1 };
   try {
