@@ -128,6 +128,7 @@ function subcommand(interaction) {
 }
 
 module.exports = {
+  discordFetch,
   json,
   ephemeral,
   isAdmin,

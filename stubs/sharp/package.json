@@ -1,0 +1,6 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-drifty-stub",
+  "description": "Empty stand-in for sharp. Drifty only uses text models, so image support isn't needed and the real sharp (with its native files) is left out of the Netlify bundle.",
+  "main": "index.js"
+}

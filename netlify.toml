@@ -16,3 +16,22 @@
   for = "/api/*"
   [headers.values]
     Access-Control-Allow-Origin = "*"
+
+[functions."drifty"]
+  schedule = "* * * * *"
+
+# Drifty's free AI: ship only the Linux x64 engine (Netlify runs Linux) to stay under the size limit.
+[functions."drifty-tick-background"]
+  external_node_modules = ["@huggingface/transformers", "onnxruntime-node"]
+  included_files = [
+    "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+    "!node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+    "!node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**",
+    "!node_modules/onnxruntime-web/**",
+    "!node_modules/@huggingface/transformers/dist/transformers.js",
+    "!node_modules/@huggingface/transformers/dist/transformers.min.js",
+    "!node_modules/@huggingface/transformers/dist/transformers.web.js",
+    "!node_modules/@huggingface/transformers/dist/transformers.web.min.js",
+    "!node_modules/@huggingface/transformers/dist/*.mjs",
+    "!node_modules/@huggingface/transformers/src/**"
+  ]

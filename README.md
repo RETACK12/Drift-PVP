@@ -35,3 +35,9 @@ node register-commands.js
 - `/event add` — Team duel, FFA, or Tournament
 - `/event delete` / `/event list`
 - `/send` — pick a channel, optional embed, popup box for the message
+
+## Drifty
+
+Drifty answers questions when someone pings the bot or replies to it. It uses two small free AI models (no account or API key, see `netlify/functions/_lib/drifty-ai.js`): one picks the right built-in answer, one chats for small talk. It runs on Netlify every 15 seconds (`netlify/functions/drifty.js` starts once a minute and runs `drifty-tick-background.js`, which checks 4 times, 15 seconds apart), so replies take up to about 15 seconds. Each person gets 1 answer every 30 seconds. Answers live in `netlify/functions/_lib/drifty.js`.
+
+Replies that do not ping the bot need **Message Content Intent** turned on in the Discord Developer Portal (Bot > Privileged Gateway Intents).

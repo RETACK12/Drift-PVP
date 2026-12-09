@@ -1,0 +1,169 @@
+// Drifty's free AI (no account, no API key). Two small open models run inside the Netlify function:
+//  - all-MiniLM-L6-v2 (22 MB): understands the question and picks the closest Drift PVP answer.
+//  - SmolLM2-360M-Instruct (261 MB): writes a short reply, only for small talk (hi, thanks, jokes...).
+//    Server questions never go to it, because tiny models make things up.
+// Models download free from Hugging Face into /tmp the first time a function instance runs.
+// If anything fails, Drifty falls back to the keyword answers.
+
+const { ANSWERS, EXAMPLES, GREETING, UNKNOWN, keywordMatch } = require("./drifty");
+
+const MATCH_MODEL = "Xenova/all-MiniLM-L6-v2";
+const CHAT_MODEL = "HuggingFaceTB/SmolLM2-360M-Instruct";
+const SURE = 0.62; // AI match this close = use that answer
+const MAYBE = 0.52; // close-ish: use it unless a keyword answer exists
+const CHAT_PROMPT =
+  "You are Drifty, a friendly and funny chat bot made for the Drift PVP Minecraft Bedrock Discord server. " +
+  "Your favorite color is purple. Your favorite food and favorite fruit is purple grapes. " +
+  "Chat like a friend: one or two short casual sentences, no lists. Don't make up facts about the server.";
+// Example chats so the small model gets the style right.
+const CHAT_EXAMPLES = [
+  { role: "user", content: "hey drifty whats up" },
+  { role: "assistant", content: "Not much, just hanging out in the Discord! What's up with you?" },
+  { role: "user", content: "i lost my duel" },
+  { role: "assistant", content: "Oof, unlucky! Shake it off and run it back, you've got this." },
+  { role: "user", content: "what is your name" },
+  { role: "assistant", content: "I'm Drifty, the Drift PVP bot! Nice to meet you." },
+  { role: "user", content: "whats your favorite color" },
+  { role: "assistant", content: "Purple, easily! It's the best color there is." },
+  { role: "user", content: "what do you like to eat" },
+  { role: "assistant", content: "Purple grapes! They're my favorite food and my favorite fruit." }
+];
+
+// Messages like these go to the chat model instead of a Drift PVP answer.
+const SMALL_TALK = { smallTalk: true };
+const SMALL_TALK_EXAMPLES = [
+  "hi", "hello drifty", "hey", "how are you", "whats up", "good morning", "good night", "thank you", "thanks drifty",
+  "tell me a joke", "you're cool", "i love you drifty", "i lost my duel", "gg", "lol", "i'm bored", "what is 2+2", "what is your name", "how old are you",
+  "who are you", "who made you", "are you a bot", "what are you doing", "do you like pizza", "i am sad",
+  "what's your favorite food", "what's your favorite color", "what's your favorite fruit", "do you like minecraft", "are you smart", "say something funny", "i won my fight",
+  "good night drifty", "see you later", "you're funny"
+];
+
+// Words that mean a message is about the server/game. Unmatched questions with these get
+// "I'm not sure" instead of a chat reply (the chat model would make up an answer).
+const SERVER_WORDS =
+  /\b(server|realm|drift|plugin|addon|command|kit|rank|ranked|elo|ban|banned|staff|mod|admin|duel|queue|ffa|spawn|combat|rule|event|tournament|update|version|player|online|title|prize|code|ip|join|enchant|item|map|arena|world|discord|role|boost|perk|price|cost|buy)s?\b/i; // whole words only, so "drifty" or "model" don't count
+
+let lib = null;
+let matcher = null;
+let chatter = null;
+let examples = null; // [{ item, vector }]
+
+function transformers() {
+  if (!lib) {
+    lib = require("@huggingface/transformers");
+    lib.env.cacheDir = process.env.DRIFTY_MODEL_DIR || "/tmp/drifty-models";
+    lib.env.allowLocalModels = false;
+  }
+  return lib;
+}
+
+async function embed(texts) {
+  if (!matcher) {
+    matcher = await transformers().pipeline("feature-extraction", MATCH_MODEL, { dtype: "q8" });
+  }
+  const out = await matcher(texts, { pooling: "mean", normalize: true });
+  return out.tolist();
+}
+
+async function exampleVectors() {
+  if (examples) return examples;
+  const rows = [];
+  for (const item of ANSWERS) {
+    for (const text of [...(EXAMPLES[item.keys[0]] || []), ...item.keys]) rows.push({ item, text });
+  }
+  for (const text of SMALL_TALK_EXAMPLES) rows.push({ item: SMALL_TALK, text });
+  const vectors = await embed(rows.map((row) => row.text));
+  examples = rows.map((row, i) => ({ item: row.item, vector: vectors[i] }));
+  return examples;
+}
+
+// Closest answer by meaning: { item, score } (score is cosine similarity, -1..1).
+async function aiMatch(question) {
+  const [query] = await embed([question]);
+  let best = null;
+  let bestScore = -1;
+  for (const row of await exampleVectors()) {
+    let score = 0;
+    for (let i = 0; i < query.length; i += 1) score += query[i] * row.vector[i];
+    if (score > bestScore) {
+      best = row.item;
+      bestScore = score;
+    }
+  }
+  return { item: best, score: bestScore };
+}
+
+function tidy(text) {
+  const clean = String(text || "")
+    .replace(/@(everyone|here)/gi, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sentences = clean.match(/[^.!?]+[.!?]+/g) || [clean];
+  return sentences.slice(0, 2).join(" ").trim().slice(0, 300);
+}
+
+async function smallTalk(question) {
+  if (!chatter) {
+    chatter = await transformers().pipeline("text-generation", CHAT_MODEL, { dtype: "q4f16" });
+  }
+  const out = await chatter(
+    [
+      { role: "system", content: CHAT_PROMPT },
+      ...CHAT_EXAMPLES,
+      { role: "user", content: question }
+    ],
+    { max_new_tokens: 70, do_sample: false, repetition_penalty: 1.2 }
+  );
+  return tidy(out[0]?.generated_text?.at(-1)?.content) || UNKNOWN;
+}
+
+// Loads both models ahead of time (so the first reply is fast). Returns a short status for the debug log.
+async function warmUp(save = async () => {}) {
+  const status = {};
+  let t = Date.now();
+  try {
+    await aiMatch("hello");
+    status.matcher = `ok ${Date.now() - t}ms`;
+  } catch (error) {
+    status.matcher = `FAILED: ${String(error?.stack || error).slice(0, 600)}`;
+  }
+  await save({ ...status, chat: "loading..." });
+  t = Date.now();
+  try {
+    await smallTalk("hi");
+    status.chat = `ok ${Date.now() - t}ms`;
+  } catch (error) {
+    status.chat = `FAILED: ${String(error?.stack || error).slice(0, 600)}`;
+  }
+  return status;
+}
+
+// Drifty's reply to a question: a Drift PVP answer if one fits, otherwise small talk.
+async function replyFor(question) {
+  const q = String(question || "").trim();
+  if (!q) return GREETING;
+  const keyword = keywordMatch(q);
+  let ai = { item: null, score: -1 };
+  try {
+    ai = await aiMatch(q);
+  } catch (error) {
+    console.error("drifty matcher failed", error.message);
+  }
+  const chatty = ai.item === SMALL_TALK && ai.score >= MAYBE;
+  if (!chatty) {
+    if (ai.item && ai.score >= SURE) return ai.item.answer;
+    if (keyword.item) return keyword.item.answer;
+    if (ai.item && ai.score >= MAYBE) return ai.item.answer;
+  }
+  // A server question with no good answer: don't let the chat model guess. Anything else is chat.
+  if (!chatty && SERVER_WORDS.test(q)) return UNKNOWN;
+  try {
+    return await smallTalk(q);
+  } catch (error) {
+    console.error("drifty small talk failed", error.message);
+    return UNKNOWN;
+  }
+}
+
+module.exports = { replyFor, aiMatch, warmUp };

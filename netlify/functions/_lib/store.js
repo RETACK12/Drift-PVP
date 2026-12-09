@@ -326,6 +326,7 @@ async function loadEvents(guildId) {
 }
 
 module.exports = {
+  blobsStore,
   EVENT_TTL_MS,
   WEBSITE_CODE,
   bindStore,
