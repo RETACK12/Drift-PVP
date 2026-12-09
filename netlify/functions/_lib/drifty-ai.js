@@ -1,6 +1,6 @@
 // Drifty's free AI (no account, no API key). Two small open models run inside the Netlify function:
 //  - all-MiniLM-L6-v2 (22 MB): understands the question and picks the closest Drift PVP answer.
-//  - SmolLM2-360M-Instruct (261 MB): writes a short reply, only for small talk (hi, thanks, jokes...).
+//  - LFM2.5-350M (243 MB, Liquid AI): writes a short reply, only for small talk (hi, thanks, jokes...).
 //    Server questions never go to it, because tiny models make things up.
 // Models download free from Hugging Face into /tmp the first time a function instance runs.
 // If anything fails, Drifty falls back to the keyword answers.
@@ -8,25 +8,20 @@
 const { ANSWERS, EXAMPLES, GREETING, UNKNOWN, keywordMatch } = require("./drifty");
 
 const MATCH_MODEL = "Xenova/all-MiniLM-L6-v2";
-const CHAT_MODEL = "HuggingFaceTB/SmolLM2-360M-Instruct";
+const CHAT_MODEL = "onnx-community/LFM2.5-350M-ONNX";
 const SURE = 0.62; // AI match this close = use that answer
 const MAYBE = 0.52; // close-ish: use it unless a keyword answer exists
 const CHAT_PROMPT =
   "You are Drifty, a friendly and funny chat bot made for the Drift PVP Minecraft Bedrock Discord server. " +
   "Your favorite color is purple. Your favorite food and favorite fruit is purple grapes. " +
-  "Chat like a friend: one or two short casual sentences, no lists. Don't make up facts about the server.";
-// Example chats so the small model gets the style right.
+  "Chat like a friend: one or two short casual sentences, no lists. Don't make up facts about the server. " +
+  "Your name is Drifty. If someone asks if you are someone else, say no, you're Drifty.";
+// Example chats so the small model gets the style right. Tested: more examples made LFM2.5 worse.
 const CHAT_EXAMPLES = [
   { role: "user", content: "hey drifty whats up" },
   { role: "assistant", content: "Not much, just hanging out in the Discord! What's up with you?" },
   { role: "user", content: "i lost my duel" },
-  { role: "assistant", content: "Oof, unlucky! Shake it off and run it back, you've got this." },
-  { role: "user", content: "what is your name" },
-  { role: "assistant", content: "I'm Drifty, the Drift PVP bot! Nice to meet you." },
-  { role: "user", content: "whats your favorite color" },
-  { role: "assistant", content: "Purple, easily! It's the best color there is." },
-  { role: "user", content: "what do you like to eat" },
-  { role: "assistant", content: "Purple grapes! They're my favorite food and my favorite fruit." }
+  { role: "assistant", content: "Oof, unlucky! Shake it off and run it back, you've got this." }
 ];
 
 // Messages like these go to the chat model instead of a Drift PVP answer.
@@ -96,11 +91,13 @@ async function aiMatch(question) {
 
 function tidy(text) {
   const clean = String(text || "")
+    .replace(/\\boxed\{([^}]*)\}/g, "$1") // the model sometimes writes math like \boxed{36}
+    .replace(/[\\$]/g, "")
     .replace(/@(everyone|here)/gi, "$1")
     .replace(/\s+/g, " ")
     .trim();
   const sentences = clean.match(/[^.!?]+[.!?]+/g) || [clean];
-  return sentences.slice(0, 2).join(" ").trim().slice(0, 300);
+  return sentences.slice(0, 3).join(" ").trim().slice(0, 350);
 }
 
 async function smallTalk(question) {
@@ -113,7 +110,7 @@ async function smallTalk(question) {
       ...CHAT_EXAMPLES,
       { role: "user", content: question }
     ],
-    { max_new_tokens: 70, do_sample: false, repetition_penalty: 1.2 }
+    { max_new_tokens: 70, do_sample: false, repetition_penalty: 1.15 }
   );
   return tidy(out[0]?.generated_text?.at(-1)?.content) || UNKNOWN;
 }
