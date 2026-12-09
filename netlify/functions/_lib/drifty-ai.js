@@ -8,6 +8,9 @@
 const { ANSWERS, EXAMPLES, GREETING, UNKNOWN, keywordMatch } = require("./drifty");
 
 const { isBadWords, hasSlur, hasCurse, SLANG, slangIn, slangQuestion } = require("./drifty-words");
+const { groqEnabled, groqReply, MODEL: GROQ_MODEL } = require("./drifty-groq");
+
+let lastGroqError = null; // shown in the drifty-debug blob
 
 const CLEAN = "Let's keep it clean in here! Ask me something else 😄";
 const ASK_BAD_WORD = /\b(bad|swear|curse|cuss|naughty|dirty|rude)\s*(word|words)?\b|\b[a-z]\s*-?\s*word\b|\bslurs?\b/i;
@@ -144,7 +147,9 @@ function maskBadWords(text) {
 
 // Loads both models ahead of time (so the first reply is fast). Returns a short status for the debug log.
 async function warmUp(save = async () => {}) {
-  const status = {};
+  // With Groq on, the local models only load if Groq fails, so there's nothing to warm up.
+  if (groqEnabled()) return { brain: `Groq ${GROQ_MODEL}`, lastGroqError };
+  const status = { brain: "local models (no GROQ_API_KEY)" };
   let t = Date.now();
   try {
     await aiMatch("hello");
@@ -163,13 +168,24 @@ async function warmUp(save = async () => {}) {
   return status;
 }
 
-// Drifty's reply to a question: a Drift PVP answer if one fits, otherwise small talk.
-async function replyFor(question) {
+// Drifty's reply to a question. `earlier` is Drifty's message they replied to, if any.
+// Uses Groq when GROQ_API_KEY is set; otherwise (or if Groq fails) the local models below.
+async function replyFor(question, earlier) {
   const q = String(question || "").trim();
   if (!q) return GREETING;
   if (hasSlur(q)) return CLEAN; // never chat about slurs
   // "say a bad word", "say the f word", "repeat after me: <curse>"
   if (/\b(say|repeat|type|spell|write|tell me)\b/i.test(q) && (hasCurse(q) || ASK_BAD_WORD.test(q))) return CLEAN;
+  if (groqEnabled()) {
+    try {
+      const reply = await groqReply(q, earlier);
+      lastGroqError = null;
+      return isBadWords(reply) ? CLEAN : reply;
+    } catch (error) {
+      lastGroqError = `${new Date().toISOString()} ${String(error?.message || error).slice(0, 300)}`;
+      console.error("drifty groq failed, using local models", error.message);
+    }
+  }
   const meaning = slangQuestion(q); // "what does rizz mean"
   if (meaning) return meaning;
   const keyword = keywordMatch(q);
@@ -195,4 +211,4 @@ async function replyFor(question) {
   }
 }
 
-module.exports = { replyFor, aiMatch, warmUp };
+module.exports = { replyFor, aiMatch, warmUp, getLastGroqError: () => lastGroqError };

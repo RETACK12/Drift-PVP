@@ -2,7 +2,7 @@
 
 const { bindStore, blobsStore } = require("./_lib/store");
 const { runCheck } = require("./_lib/drifty-check");
-const { warmUp } = require("./_lib/drifty-ai");
+const { warmUp, getLastGroqError } = require("./_lib/drifty-ai");
 const { tickKey } = require("./drifty");
 
 const CHECKS = 4;
@@ -26,7 +26,8 @@ exports.handler = async (event) => {
     blobsStore()
       .setJSON("drifty-debug", { at: new Date().toISOString(), warmUpMs: Date.now() - start, ...status })
       .catch(() => {});
-  await saveDebug(await warmUp(saveDebug));
+  const warm = await warmUp(saveDebug);
+  await saveDebug(warm);
   for (let i = 0; i < CHECKS; i += 1) {
     const wait = start + i * INTERVAL_MS - Date.now();
     if (wait > 0) await sleep(wait);
@@ -37,6 +38,7 @@ exports.handler = async (event) => {
       console.error("drifty check failed", error); // caught so Netlify doesn't retry the whole run
     }
   }
+  await saveDebug({ ...warm, lastGroqError: getLastGroqError() });
   await blobsStore().setJSON(LOCK_KEY, { until: 0 }).catch(() => {});
   return { statusCode: 200, body: "done" };
 };

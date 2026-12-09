@@ -62,7 +62,8 @@ async function answer(channelId, message, botId, state, now) {
     return;
   }
   state.cooldowns[userId] = now;
-  const reply = await replyFor(cleanQuestion(message.content, botId));
+  const earlier = message.referenced_message?.author?.id === botId ? message.referenced_message.content : null;
+  const reply = await replyFor(cleanQuestion(message.content, botId), earlier);
   await discordFetch(`/channels/${channelId}/messages`, {
     method: "POST",
     body: JSON.stringify({
