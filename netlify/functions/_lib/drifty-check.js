@@ -70,26 +70,38 @@ async function answer(channelId, message, botId, state, now, memory) {
     return;
   }
   state.cooldowns[userId] = now;
+  // Show "Drifty is typing..." while it thinks (Discord shows it for 10 seconds, so keep it going).
+  const typing = () => discordFetch(`/channels/${channelId}/typing`, { method: "POST" }).catch(() => {});
+  typing();
+  const typingTimer = setInterval(typing, 8000);
+  try {
+    await reply(channelId, message, botId, memory, now);
+  } finally {
+    clearInterval(typingTimer);
+  }
+}
+
+async function reply(channelId, message, botId, memory, now) {
   const earlier = message.referenced_message?.author?.id === botId ? message.referenced_message.content : null;
   const question = cleanQuestion(message.content, botId);
   const name = displayName(message);
   const cutoff = now - MEMORY_HOURS * 60 * 60 * 1000;
   const history = (memory[channelId] || []).filter((item) => (item.at || 0) >= cutoff);
-  const reply = await replyFor(question, earlier, { history, name });
+  const answerText = await replyFor(question, earlier, { history, name });
   await discordFetch(`/channels/${channelId}/messages`, {
     method: "POST",
     body: JSON.stringify({
-      content: reply.slice(0, 1900),
+      content: answerText.slice(0, 1900),
       message_reference: { message_id: message.id, fail_if_not_exists: false },
       allowed_mentions: { parse: [], replied_user: true } // pings the person it replies to, nobody else
     })
   });
   // Remember this exchange (but not slurs or blocked replies) so follow-ups like "add emojis to it" work.
-  if (question && reply !== CLEAN && !hasSlur(question)) {
+  if (question && answerText !== CLEAN && !hasSlur(question)) {
     memory[channelId] = [
       ...history,
       { role: "user", name, text: question.slice(0, 1000), at: now },
-      { role: "assistant", text: reply.slice(0, 1500), at: now }
+      { role: "assistant", text: answerText.slice(0, 1500), at: now }
     ].slice(-MEMORY_SIZE);
     memory.changed = true;
   }
@@ -118,7 +130,8 @@ async function setNickname(guildId, state) {
   }
 }
 
-async function runCheck() {
+// `cache` lives for one background run, so the channel list is only loaded once per run.
+async function runCheck(cache = {}) {
   const botId = process.env.DISCORD_CLIENT_ID;
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!botId || !guildId || !process.env.DISCORD_TOKEN) {
@@ -127,6 +140,7 @@ async function runCheck() {
   }
 
   const state = await readState();
+  const before = JSON.stringify(state);
   const memory = await readMemory();
   const now = Date.now();
   // Forget messages older than MEMORY_HOURS.
@@ -145,7 +159,8 @@ async function runCheck() {
   await setNickname(guildId, state);
 
   let answered = 0;
-  const channels = await channelsToWatch(guildId);
+  cache.channels ||= await channelsToWatch(guildId);
+  const channels = cache.channels;
   for (let i = 0; i < channels.length; i += BATCH) {
     const results = await Promise.all(
       channels.slice(i, i + BATCH).map(async (channelId) => {
@@ -171,7 +186,7 @@ async function runCheck() {
     }
   }
 
-  await blobsStore().setJSON(STATE_KEY, state);
+  if (JSON.stringify(state) !== before) await blobsStore().setJSON(STATE_KEY, state);
   if (memory.changed) {
     delete memory.changed;
     await blobsStore().setJSON(MEMORY_KEY, memory);
