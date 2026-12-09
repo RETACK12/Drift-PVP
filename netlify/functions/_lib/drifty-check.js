@@ -81,7 +81,7 @@ async function answer(channelId, message, botId, state, now, memory) {
     body: JSON.stringify({
       content: reply.slice(0, 1900),
       message_reference: { message_id: message.id, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: false }
+      allowed_mentions: { parse: [], replied_user: true } // pings the person it replies to, nobody else
     })
   });
   // Remember this exchange (but not slurs or blocked replies) so follow-ups like "add emojis to it" work.
