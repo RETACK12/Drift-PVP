@@ -8,15 +8,15 @@
 const { ANSWERS, EXAMPLES, GREETING, UNKNOWN, keywordMatch } = require("./drifty");
 
 const { isBadWords, hasSlur, hasCurse, SLANG, slangIn, slangQuestion } = require("./drifty-words");
-const { groqEnabled, groqReply, MODEL: GROQ_MODEL } = require("./drifty-groq");
+const { cloudEnabled, cloudReply, cloudName } = require("./drifty-cloud");
 
-let lastGroqError = null; // shown in the drifty-debug blob
+let lastCloudError = null; // shown in the drifty-debug blob
 
 const CLEAN = "Let's keep it clean in here! Ask me something else 😄";
 const ASK_BAD_WORD = /\b(bad|swear|curse|cuss|naughty|dirty|rude)\s*(word|words)?\b|\b[a-z]\s*-?\s*word\b|\bslurs?\b/i;
 const MATCH_MODEL = "Xenova/all-MiniLM-L6-v2";
 const CHAT_MODEL = "onnx-community/LFM2.5-350M-ONNX";
-const SURE = 0.62; // AI match this close = use that answer
+const SURE = 0.7; // AI match this close = use that answer (kept high so chat isn't mistaken for a question)
 const MAYBE = 0.52; // close-ish: use it unless a keyword answer exists
 const CHAT_PROMPT =
   "You are Drifty, a friendly and funny chat bot made for the Drift PVP Minecraft Bedrock Discord server. " +
@@ -147,9 +147,9 @@ function maskBadWords(text) {
 
 // Loads both models ahead of time (so the first reply is fast). Returns a short status for the debug log.
 async function warmUp(save = async () => {}) {
-  // With Groq on, the local models only load if Groq fails, so there's nothing to warm up.
-  if (groqEnabled()) return { brain: `Groq ${GROQ_MODEL}`, lastGroqError };
-  const status = { brain: "local models (no GROQ_API_KEY)" };
+  // With a cloud AI on, the local models only load if it fails, so there's nothing to warm up.
+  if (cloudEnabled()) return { brain: cloudName(), lastCloudError };
+  const status = { brain: "local models (no GEMINI_API_KEY or GROQ_API_KEY)" };
   let t = Date.now();
   try {
     await aiMatch("hello");
@@ -169,21 +169,21 @@ async function warmUp(save = async () => {}) {
 }
 
 // Drifty's reply to a question. `earlier` is Drifty's message they replied to, if any.
-// Uses Groq when GROQ_API_KEY is set; otherwise (or if Groq fails) the local models below.
+// Uses the cloud AI (Gemini/Groq) when a key is set; otherwise (or if it fails) the local models below.
 async function replyFor(question, earlier) {
   const q = String(question || "").trim();
   if (!q) return GREETING;
   if (hasSlur(q)) return CLEAN; // never chat about slurs
   // "say a bad word", "say the f word", "repeat after me: <curse>"
   if (/\b(say|repeat|type|spell|write|tell me)\b/i.test(q) && (hasCurse(q) || ASK_BAD_WORD.test(q))) return CLEAN;
-  if (groqEnabled()) {
+  if (cloudEnabled()) {
     try {
-      const reply = await groqReply(q, earlier);
-      lastGroqError = null;
+      const reply = await cloudReply(q, earlier);
+      lastCloudError = null;
       return isBadWords(reply) ? CLEAN : reply;
     } catch (error) {
-      lastGroqError = `${new Date().toISOString()} ${String(error?.message || error).slice(0, 300)}`;
-      console.error("drifty groq failed, using local models", error.message);
+      lastCloudError = `${new Date().toISOString()} ${String(error?.message || error).slice(0, 700)}`;
+      console.error("drifty cloud AI failed, using local models", error.message);
     }
   }
   const meaning = slangQuestion(q); // "what does rizz mean"
@@ -198,8 +198,8 @@ async function replyFor(question, earlier) {
   const chatty = ai.item === SMALL_TALK && ai.score >= MAYBE;
   if (!chatty) {
     if (ai.item && ai.score >= SURE) return ai.item.answer;
-    if (keyword.item) return keyword.item.answer;
-    if (ai.item && ai.score >= MAYBE) return ai.item.answer;
+    // A keyword alone isn't enough: the AI matcher has to agree it's the same topic.
+    if (keyword.item && ai.item === keyword.item && ai.score >= MAYBE) return keyword.item.answer;
   }
   // A server question with no good answer: don't let the chat model guess. Anything else is chat.
   if (!chatty && SERVER_WORDS.test(q)) return UNKNOWN;
@@ -211,4 +211,4 @@ async function replyFor(question, earlier) {
   }
 }
 
-module.exports = { replyFor, aiMatch, warmUp, getLastGroqError: () => lastGroqError };
+module.exports = { replyFor, aiMatch, warmUp, getLastCloudError: () => lastCloudError };
