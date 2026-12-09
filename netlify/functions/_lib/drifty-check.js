@@ -8,8 +8,9 @@ const { replyFor, CLEAN } = require("./drifty-ai");
 const { hasSlur } = require("./drifty-words");
 
 const STATE_KEY = "drifty";
-const MEMORY_KEY = "drifty-memory"; // { channelId: [{ role, name, text }] }, the last MEMORY_SIZE messages
+const MEMORY_KEY = "drifty-memory"; // { channelId: [{ role, name, text, at }] }, the last MEMORY_SIZE messages
 const MEMORY_SIZE = 16;
+const MEMORY_HOURS = 20; // messages older than this are forgotten
 const COOLDOWN_MS = 30 * 1000;
 const TEXT_CHANNEL_TYPES = new Set([0, 5]); // text and announcement channels
 const BATCH = 8; // channels checked at the same time
@@ -72,7 +73,8 @@ async function answer(channelId, message, botId, state, now, memory) {
   const earlier = message.referenced_message?.author?.id === botId ? message.referenced_message.content : null;
   const question = cleanQuestion(message.content, botId);
   const name = displayName(message);
-  const history = memory[channelId] || [];
+  const cutoff = now - MEMORY_HOURS * 60 * 60 * 1000;
+  const history = (memory[channelId] || []).filter((item) => (item.at || 0) >= cutoff);
   const reply = await replyFor(question, earlier, { history, name });
   await discordFetch(`/channels/${channelId}/messages`, {
     method: "POST",
@@ -86,8 +88,8 @@ async function answer(channelId, message, botId, state, now, memory) {
   if (question && reply !== CLEAN && !hasSlur(question)) {
     memory[channelId] = [
       ...history,
-      { role: "user", name, text: question.slice(0, 1000) },
-      { role: "assistant", text: reply.slice(0, 1500) }
+      { role: "user", name, text: question.slice(0, 1000), at: now },
+      { role: "assistant", text: reply.slice(0, 1500), at: now }
     ].slice(-MEMORY_SIZE);
     memory.changed = true;
   }
@@ -127,6 +129,16 @@ async function runCheck() {
   const state = await readState();
   const memory = await readMemory();
   const now = Date.now();
+  // Forget messages older than MEMORY_HOURS.
+  for (const [channelId, items] of Object.entries(memory)) {
+    if (!Array.isArray(items)) continue;
+    const kept = items.filter((item) => (item.at || 0) >= now - MEMORY_HOURS * 60 * 60 * 1000);
+    if (kept.length !== items.length) {
+      if (kept.length) memory[channelId] = kept;
+      else delete memory[channelId];
+      memory.changed = true;
+    }
+  }
   for (const [userId, time] of Object.entries(state.cooldowns)) {
     if (now - time >= COOLDOWN_MS) delete state.cooldowns[userId];
   }

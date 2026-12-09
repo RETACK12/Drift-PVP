@@ -84,6 +84,12 @@ const ANSWERS = [
       "`/leave`, `/spawn`, `/inbox`, `/stats`, `/settings`. Some can be turned off by the server admins."
   },
   {
+    keys: ["remember", "memory", "forgot", "forget"],
+    answer:
+      "I only remember the last 16 messages people sent me in each channel (and my replies), and I forget anything older than 20 hours. " +
+      "So if it's been a while or a lot has been said since, I won't remember it. Just remind me!"
+  },
+  {
     keys: ["mode", "gamemode", "what is drift", "what's drift", "about"],
     answer:
       "Drift PVP is a Minecraft Bedrock PVP realm with its own duels plugin. Modes: **1v1 duels**, **team duels** and **FFA**, plus ranked queues. Realm code: **8QVgDigfXr7aMc4**."
@@ -135,6 +141,7 @@ const EXAMPLES = {
   npc: ["how do i make an npc skin pack", "what is the illegal item generator", "where are the packs"],
   update: ["what version is the plugin", "when was the last update", "what's new", "what are the latest updates", "where is the changelog"],
   event: ["are there any events", "when is the next tournament"],
+  remember: ["why don't you remember", "do you remember what i said", "why did you forget", "how long is your memory", "you forgot what i asked"],
   merch: ["is there merch", "where can i buy a shirt"],
   website: ["what is the website", "send the link"]
 };
